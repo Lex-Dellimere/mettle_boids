@@ -1,10 +1,12 @@
 # mettle_boids
 
-A starling murmuration at dusk with a falcon hunting it, on the GPU, written in [Mettle](https://github.com/The-Mettle-Project/Mettle) with [Glint](https://github.com/Lex-Dellimere/Glint) (OpenGL 4.6).
+A flock of starlings that evolves under a pack of falcons, on the GPU, written in [Mettle](https://github.com/The-Mettle-Project/Mettle) with [Glint](https://github.com/Lex-Dellimere/Glint) (OpenGL 4.6).
 
-Every step, compute shaders put the boids into a grid, sort them by cell and add up the positions and velocities in each cell. A boid with few neighbours steers by each of them. A boid in a crowd steers by the 27 cell sums around it and a few cell-mates, so its cost stays the same however dense the flock gets. The falcon picks a boid, dives at it and picks another, and boids near it flee. Birds are added up in a float texture and the sky shows through by exp(-total), so dense parts of the flock darken smoothly.
+Each bird carries five genes: how strongly it keeps its distance, matches its neighbours' heading and moves toward their middle, how early it flees a falcon, and how fast it flies. Fast birds turn worse. Falcons pick stragglers, the birds with the fewest others around them, and catch every bird they pass close to. A caught bird comes back as a copy of a random bird with its genes changed a little, so the flock's genes drift toward whatever survives. Birds are coloured by the fear gene, slate for late and amber for early, so the flock's colour shifts as it evolves.
 
-On an RTX 4070 laptop, 131,072 boids take about 0.3 ms a step, and 10,000,000 boids run at about 41 fps in a 1280x720 window.
+Every step, compute shaders put the birds into a grid, sort them by cell and add up the positions and velocities in each cell. A bird with few neighbours steers by each of them. A bird in a crowd steers by the 27 cell sums around it and a few cell-mates, so its cost stays the same however dense the flock gets.
+
+On an RTX 4070 laptop, 131,072 birds take about 0.3 ms a step, and 10,000,000 birds run at about 35 fps in a 1280x720 window.
 
 ## Build and run
 
@@ -19,10 +21,16 @@ mbuild run boids -- --boids 10000000
 ```
 
 ```bash
-mbuild run boids -- --headless out.ppm
+mbuild run boids -- --headless out.ppm --steps 36000 --log 1800
 ```
 
-`--headless` runs 600 steps with no window, prints the time each pass takes and the frame time, and saves the last frame. Add `--record DIR` to also save 240 frames into `DIR`. `--seconds N` closes the window after N seconds.
+- `--boids N` sets the number of birds, 131,072 by default.
+- `--falcons N` sets the number of falcons, 12 by default.
+- `--headless FILE` runs with no window, prints the time each pass takes and the frame time, and saves the last frame.
+- `--steps N` sets how many steps `--headless` runs first, 600 by default.
+- `--log N` makes `--headless` print the catches and the average genes every N steps, as CSV.
+- `--record DIR` makes `--headless` also save 240 frames into `DIR`.
+- `--seconds N` closes the window after N seconds.
 
 On a laptop with an NVIDIA GPU behind the main one (PRIME):
 
@@ -32,7 +40,7 @@ __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia GLINT_BACKEND=glx m
 
 ## Controls
 
-Drag to orbit, scroll to zoom, R resets the camera, Space pauses, P turns the falcon on and off, Escape quits.
+Drag to orbit, scroll to zoom, R resets the camera, F stops or starts following the flock, Space pauses, P turns the falcons on and off, Escape quits. The status line shows the birds caught so far and the average of each gene.
 
 The shaders in `shaders/` reload when you save them.
 
