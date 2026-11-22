@@ -1,5 +1,9 @@
 #version 430 core
-// The falcon is drawn solid, darker than the flock, after the sky.
+#include "sky.glsl"
+#include "shade.glsl"
+in vec3 vWorld;
+in vec3 vColor;
+uniform vec3 uEye;
+uniform float uFogDist;
 out vec4 FragColor;
-uniform vec3 uInk;
-void main() { FragColor = vec4(uInk, 1.0); }
+void main() { FragColor = vec4(shade(vColor, vWorld, uEye, uFogDist), 1.0); }

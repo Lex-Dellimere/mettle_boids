@@ -1,7 +1,9 @@
 #version 430 core
 // Step 6: the boids rules. Separation (don't crowd), alignment (fly the same
-// way) and cohesion (stay together), plus a pull back toward the roost and
-// fleeing the falcon.
+// way) and cohesion (stay together), each as strong as the boid's genes say,
+// plus a pull back toward the roost and fleeing the falcons. A boid a falcon
+// reaches is caught, and comes back as a copy of a random boid with its genes
+// changed a little: that is the whole of the evolution.
 //
 // A boid with few boids in the 27 cells around it looks at each of them. A boid
 // in a crowd uses the cell sums for alignment and cohesion, and the boids next
@@ -10,27 +12,55 @@
 layout(local_size_x = 256) in;
 #include "common.glsl"
 uniform float uDt;
-uniform float uSeparation;
-uniform float uAlignment;
-uniform float uCohesion;
-uniform float uMinSpeed;
-uniform float uMaxSpeed;
-uniform float uPredatorOn;
+uniform float uTime;
+uniform uint uSeed;
 uniform float uRoost;     // how far from the middle the flock may roam before it is pulled back
+uniform float uCatch;     // how close a falcon has to get to catch a boid
+uniform float uMutation;  // how far a child's genes may move from its parent's
 
 const float EXACT_LIMIT = 64.0;   // up to this many boids around, look at each one
 const uint SEP_SAMPLE = 16u;      // cell-mates on each side used for separation in a crowd
+
+void reborn(uint i, vec3 where) {
+  atomicAdd(stats[0], 1);
+  if ((hash(i ^ uSeed) & 7u) == 0u) {           // one catch in eight leaves feathers
+    uint k = uint(atomicAdd(stats[10], 1)) % PUFFS;
+    puff[k] = vec4(where, uTime);
+  }
+  uint parent = hash(i * 2654435761u + uSeed) % uCount;
+  vec4 g = unpackUnorm4x8(geneB[parent]);
+  float s = posB[parent].w;
+  uint h = i * 7u + uSeed * 13u;
+  g += (vec4(hashf(h), hashf(h + 1u), hashf(h + 2u), hashf(h + 3u)) - 0.5) * 2.0 * uMutation;
+  s += (hashf(h + 4u) - 0.5) * 2.0 * uMutation;
+  vec3 jitter = vec3(hashf(h + 5u), hashf(h + 6u), hashf(h + 7u)) - 0.5;
+  posA[i] = vec4(posB[parent].xyz + jitter * uRadius, clamp(s, 0.0, 1.0));
+  velA[i] = vec4(velB[parent].xyz, 0.0);
+  geneA[i] = packUnorm4x8(clamp(g, 0.0, 1.0));
+}
 
 void main() {
   uint i = gl_GlobalInvocationID.x;
   if (i >= uCount) { return; }
   vec3 p = posB[i].xyz;
   vec3 v = velB[i].xyz;
+  uint genes = geneB[i];
+  vec4 g = unpackUnorm4x8(genes);
+  float s = posB[i].w;
+  Traits t = traitsOf(g, s);
+
+  // the nearest falcon: caught if it is close enough, fled if it is close
+  vec3 flee = vec3(0.0);
+  for (uint f = 0u; f < uFalcons; f++) {
+    vec3 fp = p - hunt[3u * f].xyz;
+    float fd = length(fp);
+    if (fd < uCatch) { reborn(i, p); return; }
+    if (fd < t.fear) { flee += fp / fd * (t.fear - fd); }
+  }
+
   ivec3 c = cellOf(p);
   float r2 = uRadius * uRadius;
   float sepR2 = r2 * 0.25;
-
-  // the cell sums around the boid, itself left out
   vec3 sumP = vec3(0.0);
   vec3 sumV = vec3(0.0);
   float around = 0.0;
@@ -57,9 +87,9 @@ void main() {
     for (int y = lo.y; y <= hi.y; y++)
     for (int x = lo.x; x <= hi.x; x++) {
       uint ci = cellIndex(ivec3(x, y, z));
-      uint s = cellStart[ci];
-      uint e = s + cellCount[ci];
-      for (uint j = s; j < e; j++) {
+      uint st = cellStart[ci];
+      uint e = st + cellCount[ci];
+      for (uint j = st; j < e; j++) {
         if (j == i) { continue; }
         vec3 d = p - posB[j].xyz;
         float d2 = dot(d, d);
@@ -76,9 +106,9 @@ void main() {
     coh = sumP;
     n = around;
     uint ci = cellIndex(c);
-    uint s = cellStart[ci];
-    uint e = s + cellCount[ci];
-    uint a = max(s, i - min(i, SEP_SAMPLE));
+    uint st = cellStart[ci];
+    uint e = st + cellCount[ci];
+    uint a = max(st, i - min(i, SEP_SAMPLE));
     uint b = min(e, i + SEP_SAMPLE + 1u);
     for (uint j = a; j < b; j++) {
       if (j == i) { continue; }
@@ -90,24 +120,23 @@ void main() {
 
   vec3 acc = vec3(0.0);
   if (n > 0.0) {
-    acc += sep * uSeparation;
-    acc += (ali / n - v) * uAlignment;
-    acc += (coh / n - p) * uCohesion;
+    acc += sep * t.sep;
+    acc += (ali / n - v) * t.ali;
+    acc += (coh / n - p) * t.coh;
   }
   // past the roost distance, turn back toward the middle; the flock roams
   // further sideways than up and down, so it spreads out like a murmuration
-  vec3 q = p * vec3(1.0, 1.8, 1.0);
+  vec3 q = p * vec3(1.0, 2.6, 0.9);
   float out_by = length(q) - uRoost;
-  if (out_by > 0.0) { acc -= normalize(q) * out_by * 1.2; }
-  // flee the falcon
-  vec3 fp = p - hunt[0].xyz;
-  float fd = length(fp);
-  float fear = uRadius * 5.0;
-  if (uPredatorOn > 0.5 && fd < fear && fd > 1e-4) { acc += fp / fd * (fear - fd) * 8.0; }
+  if (out_by > 0.0) { acc -= normalize(q) * out_by * 1.8; }
+  acc += flee * 10.0;
+  float al = length(acc);
+  if (al > t.maxAcc) { acc *= t.maxAcc / al; }
   v += acc * uDt;
   float sp = length(v);
-  v = v / max(sp, 1e-5) * clamp(sp, uMinSpeed, uMaxSpeed);
+  v = v / max(sp, 1e-5) * clamp(sp, t.minSpeed, t.maxSpeed);
   p = clamp(p + v * uDt, vec3(-uBox * 0.98), vec3(uBox * 0.98));
-  posA[i] = vec4(p, 1.0);
-  velA[i] = vec4(v, n);                              // w = boids around, for colour
+  posA[i] = vec4(p, s);
+  velA[i] = vec4(v, n);                              // w = boids around, which falcons use to find stragglers
+  geneA[i] = genes;
 }

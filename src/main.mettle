@@ -1,9 +1,13 @@
-// Boids on the GPU: a murmuration at dusk with a falcon hunting it. Each step,
-// compute shaders sort the boids into a grid, add up each cell, move the
-// falcon and steer every boid; one instanced draw shows them all.
+// Boids on the GPU that evolve under falcons. Each boid carries five genes
+// (separation, alignment, cohesion, how early it flees, speed). Falcons hunt
+// stragglers, and a caught boid comes back as a changed copy of a random boid,
+// so the flock's genes drift toward whatever survives.
+//
+// Each step, compute shaders sort the boids into a grid, add up each cell,
+// move the falcons and steer every boid; one instanced draw shows them all.
 //
 // Keys: drag to orbit, scroll to zoom, R resets the camera, Space pauses,
-// P turns the falcon on and off, Escape quits.
+// P turns the falcons on and off, Escape quits.
 import "std/io";
 import "std/mem";
 import "glint/glint_preview";
@@ -16,6 +20,7 @@ extern fn bo_getenv(name: cstring) -> cstring = "getenv";
 const BASE_BOIDS: float32 = 131072.0;
 const BASE_BOX: float32 = 60.0;
 const BASE_RADIUS: float32 = 3.0;
+const NBUF: int32 = 15;
 
 var box: float32 = 60.0;
 var radius: float32 = 3.0;
@@ -27,15 +32,18 @@ var scatter_p: GlintProgram* = (GlintProgram*)0;
 var cellsum_p: GlintProgram* = (GlintProgram*)0;
 var hunt_p: GlintProgram* = (GlintProgram*)0;
 var steer_p: GlintProgram* = (GlintProgram*)0;
+var stats_p: GlintProgram* = (GlintProgram*)0;
 var sky_p: GlintProgram* = (GlintProgram*)0;
 var boid_p: GlintProgram* = (GlintProgram*)0;
 var falcon_p: GlintProgram* = (GlintProgram*)0;
-var bufs: uint32[11];
+var puff_p: GlintProgram* = (GlintProgram*)0;
+var bufs: uint32[15];
 var vao: uint32 = 0;
 var n_boids: int32 = 131072;
+var n_falcons: int32 = 12;
 var grid: int32 = 40;
 var paused: bool = false;
-var predator_on: bool = true;
+var falcons_on: bool = true;
 var sim_time: float32 = 0.0;
 var step_no: uint32 = 0;
 var last: float64 = 0.0;
@@ -45,12 +53,13 @@ var rng: uint32 = 12345;
 var run_for: float64 = 0.0;   // --seconds: close the window after this long
 var start_time: float64 = 0.0;
 var profile: bool = false;     // --headless: time each pass with glFinish around it
-var pass_s: float64[6];
-var bird_weight: float32 = 0.9;   // how much one bird hides of the sky behind it
-var acc_fbo: uint32 = 0;
-var acc_tex: uint32 = 0;
-var acc_w: int32 = 0;
-var acc_h: int32 = 0;
+var pass_s: float64[7];
+var follow: bool = true;       // the camera follows the middle of the flock
+
+// what the last stats pass found
+var caught: int32 = 0;
+var mean_genes: float32[5];
+var middle: GlintVec3;
 
 fn rnd() -> float32 {                       // 0..1, a small xorshift
   rng = rng ^ (rng << 13);
@@ -71,27 +80,41 @@ fn prog(dir: string, kind1: uint32, f1: string, kind2: uint32, f2: string) -> Gl
 fn set_common(p: GlintProgram*) {
   var l: int32 = glint_loc(p, "uCount");
   if (l >= 0) { glProgramUniform1ui(p->id, l, (uint32)n_boids); }
+  l = glint_loc(p, "uFalcons");
+  var nf: int32 = n_falcons;
+  if (!falcons_on) { nf = 0; }
+  if (l >= 0) { glProgramUniform1ui(p->id, l, (uint32)nf); }
   glint_set_float(p, "uBox", box);
   glint_set_float(p, "uRadius", radius);
+  glint_set_float(p, "uScale", scale);
   glint_set_int(p, "uGrid", grid);
 }
 
+fn set_seed(p: GlintProgram*) {
+  var l: int32 = glint_loc(p, "uSeed");
+  if (l >= 0) { glProgramUniform1ui(p->id, l, step_no * (uint32)2654435761 + (uint32)1); }
+}
+
 fn make_buffers() {
-  glCreateBuffers(11, &bufs[0]);
+  glCreateBuffers(NBUF, &bufs[0]);
   var n: int64 = (int64)n_boids;
   var cells: int64 = (int64)grid * (int64)grid * (int64)grid;
   var pos: float32* = (float32*)malloc(n * 16);
   var vel: float32* = (float32*)malloc(n * 16);
-  // start as a loose cloud around the roost, flying in random directions
+  var gen: uint32* = (uint32*)malloc(n * 4);
+  // a loose cloud around the roost, flying in random directions, with random genes
   for i in 0..n {
     pos[i * 4] = (rnd() - 0.5) * box * 0.8;
     pos[i * 4 + 1] = (rnd() - 0.5) * box * 0.4;
     pos[i * 4 + 2] = (rnd() - 0.5) * box * 0.8;
-    pos[i * 4 + 3] = 1.0;
+    pos[i * 4 + 3] = rnd();                  // the speed gene
     vel[i * 4] = (rnd() - 0.5) * 20.0 * scale;
     vel[i * 4 + 1] = (rnd() - 0.5) * 6.0 * scale;
     vel[i * 4 + 2] = (rnd() - 0.5) * 20.0 * scale;
     vel[i * 4 + 3] = 0.0;
+    var packed: uint32 = 0;
+    for k in 0..4 { packed = packed | ((uint32)(rnd() * 255.0 + 0.5) << (uint32)(k * 8)); }
+    gen[i] = packed;
   }
   glNamedBufferData(bufs[0], n * 16, (rawptr)pos, GL_DYNAMIC_COPY);
   glNamedBufferData(bufs[1], n * 16, (rawptr)vel, GL_DYNAMIC_COPY);
@@ -103,15 +126,34 @@ fn make_buffers() {
   glNamedBufferData(bufs[7], n * 4, (rawptr)0, GL_DYNAMIC_COPY);
   glNamedBufferData(bufs[8], cells * 16, (rawptr)0, GL_DYNAMIC_COPY);
   glNamedBufferData(bufs[9], cells * 16, (rawptr)0, GL_DYNAMIC_COPY);
-  // the falcon starts above the flock, flying sideways
-  var hunt: float32[12];
-  hunt[1] = box * 0.35;
-  hunt[3] = 1.0;
-  hunt[4] = 30.0 * scale;
-  glNamedBufferData(bufs[10], 48, (rawptr)&hunt[0], GL_DYNAMIC_COPY);
+  // falcons start in a ring above the flock, flying around it
+  var hunt: float32* = (float32*)malloc((int64)n_falcons * 48);
+  for f in 0..n_falcons {
+    var a: float32 = 6.2831853 * (float32)f / (float32)n_falcons;
+    var b: int32 = f * 12;
+    hunt[b] = glint_cos(a) * box * 0.5;
+    hunt[b + 1] = box * 0.3;
+    hunt[b + 2] = glint_sin(a) * box * 0.5;
+    hunt[b + 3] = 1.0;
+    hunt[b + 4] = -glint_sin(a) * 30.0 * scale;
+    hunt[b + 5] = 0.0;
+    hunt[b + 6] = glint_cos(a) * 30.0 * scale;
+    hunt[b + 7] = 0.0;
+    hunt[b + 8] = (float32)(f * 7919 % n_boids);
+    hunt[b + 9] = 0.0;
+    hunt[b + 10] = 0.0;
+    hunt[b + 11] = 0.0;
+  }
+  glNamedBufferData(bufs[10], (int64)n_falcons * 48, (rawptr)hunt, GL_DYNAMIC_COPY);
+  glNamedBufferData(bufs[11], n * 4, (rawptr)gen, GL_DYNAMIC_COPY);
+  glNamedBufferData(bufs[12], n * 4, (rawptr)0, GL_DYNAMIC_COPY);
+  glNamedBufferData(bufs[13], 64, (rawptr)0, GL_DYNAMIC_COPY);
+  glNamedBufferData(bufs[14], 512 * 16, (rawptr)0, GL_DYNAMIC_COPY);
+  free((rawptr)hunt);
   free((rawptr)pos);
   free((rawptr)vel);
-  for b in 0..11 { glBindBufferBase(GL_SHADER_STORAGE_BUFFER, (uint32)b, bufs[b]); }
+  free((rawptr)gen);
+  for b in 0..NBUF { glBindBufferBase(GL_SHADER_STORAGE_BUFFER, (uint32)b, bufs[b]); }
 }
 
 fn run_pass(p: GlintProgram*, groups: int32, slot: int32) {
@@ -123,7 +165,23 @@ fn run_pass(p: GlintProgram*, groups: int32, slot: int32) {
   if (profile) { glFinish(); pass_s[slot] = pass_s[slot] + glint_time() - t0; }
 }
 
-// One simulation step: count, scan, scatter, cell sums, falcon, steer.
+// Read back what the stats pass added up: 44 bytes, now and then.
+fn read_stats() {
+  if (stats_p->id == 0) { return; }
+  glClearNamedBufferSubData(bufs[13], GL_R32UI, 4, 36, GL_RED_INTEGER, GL_UNSIGNED_INT, (rawptr)0);
+  glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+  set_common(stats_p);
+  run_pass(stats_p, 256, 6);
+  var s: int32[11];
+  glGetNamedBufferSubData(bufs[13], 0, 44, (rawptr)&s[0]);
+  caught = s[0];
+  var k: float32 = (float32)s[9];
+  if (k < 1.0) { return; }
+  for g in 0..5 { mean_genes[g] = (float32)s[1 + g] / (1000.0 * k); }
+  middle = glint_vec3((float32)s[6] * scale / (16.0 * k), (float32)s[7] * scale / (16.0 * k), (float32)s[8] * scale / (16.0 * k));
+}
+
+// One simulation step: count, scan, scatter, cell sums, falcons, steer.
 fn step(dt: float32) {
   if (count_p->id == 0 || scan_p->id == 0 || scatter_p->id == 0 || cellsum_p->id == 0 || hunt_p->id == 0 || steer_p->id == 0) { return; }
   var groups: int32 = (n_boids + 255) / 256;
@@ -137,103 +195,104 @@ fn step(dt: float32) {
   run_pass(scan_p, 1, 1);
   run_pass(scatter_p, groups, 2);
   run_pass(cellsum_p, (n_boids / 32 + 256) / 256, 3);
-  if (predator_on) {
+  if (falcons_on) {
     glint_set_float(hunt_p, "uDt", dt);
-    glint_set_float(hunt_p, "uSpeed", 34.0 * scale);
-    glint_set_float(hunt_p, "uTurn", 2.2);
-    var l: int32 = glint_loc(hunt_p, "uSeed");
-    if (l >= 0) { glProgramUniform1ui(hunt_p->id, l, step_no); }
-    run_pass(hunt_p, 1, 4);
+    glint_set_float(hunt_p, "uSpeed", 40.0 * scale);
+    glint_set_float(hunt_p, "uTurn", 2.6);
+    set_seed(hunt_p);
+    run_pass(hunt_p, (n_falcons + 63) / 64, 4);
   }
   glint_set_float(steer_p, "uDt", dt);
-  glint_set_float(steer_p, "uSeparation", 9.0 * scale * scale);
-  glint_set_float(steer_p, "uAlignment", 2.2);
-  glint_set_float(steer_p, "uCohesion", 0.9);
-  glint_set_float(steer_p, "uMinSpeed", 10.0 * scale);
-  glint_set_float(steer_p, "uMaxSpeed", 22.0 * scale);
+  glint_set_float(steer_p, "uTime", sim_time);
   glint_set_float(steer_p, "uRoost", box * 0.42);
-  var on: float32 = 0.0;
-  if (predator_on) { on = 1.0; }
-  glint_set_float(steer_p, "uPredatorOn", on);
+  glint_set_float(steer_p, "uCatch", radius * 0.5);
+  glint_set_float(steer_p, "uMutation", 0.04);
+  set_seed(steer_p);
   run_pass(steer_p, groups, 5);
   glMemoryBarrier(GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
   sim_time = sim_time + dt;
   step_no = step_no + 1;
 }
 
-fn set_camera(p: GlintProgram*, view: GlintMat4*, proj: GlintMat4*) {
+fn set_camera(p: GlintProgram*, view: GlintMat4*, proj: GlintMat4*, eye: GlintVec3) {
   glint_set_mat4(p, "uView", &view->m[0]);
   glint_set_mat4(p, "uProj", &proj->m[0]);
+  glint_set_vec3(p, "uEye", eye.x, eye.y, eye.z);
 }
 
-// The float texture the birds are added up in, the size of the frame.
-fn ensure_accum(w: int32, h: int32) {
-  if (w == acc_w && h == acc_h && acc_fbo != 0) { return; }
-  if (acc_fbo != 0) { glDeleteFramebuffers(1, &acc_fbo); glDeleteTextures(1, &acc_tex); }
-  glCreateTextures(GL_TEXTURE_2D, 1, &acc_tex);
-  glTextureStorage2D(acc_tex, 1, GL_R16F, w, h);
-  glTextureParameteri(acc_tex, GL_TEXTURE_MIN_FILTER, (int32)GL_NEAREST);
-  glTextureParameteri(acc_tex, GL_TEXTURE_MAG_FILTER, (int32)GL_NEAREST);
-  glCreateFramebuffers(1, &acc_fbo);
-  glNamedFramebufferTexture(acc_fbo, GL_COLOR_ATTACHMENT0, acc_tex, 0);
-  acc_w = w;
-  acc_h = h;
-}
-
-// Birds first, added up into the float texture; then the sky, darkened by
-// them; then the falcon on top.
+// Sky, then the boids and falcons with depth, then the feathers on top.
 fn render(pv: GlintPreview*) {
+  if (follow) {
+    pv->target = glint_vec3(pv->target.x + (middle.x - pv->target.x) * 0.05,
+                            pv->target.y + (middle.y - pv->target.y) * 0.05,
+                            pv->target.z + (middle.z - pv->target.z) * 0.05);
+  }
   var view: GlintMat4 = glint_preview_view(pv);
   var proj: GlintMat4 = glint_preview_projection(pv);
   var eye: GlintVec3 = glint_preview_eye(pv);
   glBindVertexArray(vao);
   glDisable(GL_DEPTH_TEST);
-  ensure_accum(pv->fw, pv->fh);
-  var zero: float32[4];
-  glClearNamedFramebufferfv(acc_fbo, GL_COLOR, 0, &zero[0]);
-  if (boid_p->id != 0) {
-    glBindFramebuffer(GL_FRAMEBUFFER, acc_fbo);
-    glViewport(0, 0, pv->fw, pv->fh);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_ONE, GL_ONE);
-    set_common(boid_p);
-    set_camera(boid_p, &view, &proj);
-    glint_set_vec3(boid_p, "uEye", eye.x, eye.y, eye.z);
-    glint_set_float(boid_p, "uWeight", bird_weight);
-    glint_set_float(boid_p, "uFogDist", box * 6.0);
-    glint_set_float(boid_p, "uSize", 0.32 * sqrt_of(scale));
-    glint_set_float(boid_p, "uTime", sim_time);
-    glint_program_use(boid_p);
-    glDrawArraysInstanced(GL_TRIANGLES, 0, 6, n_boids);
-    glDisable(GL_BLEND);
-  }
-  glBindFramebuffer(GL_FRAMEBUFFER, glint_preview_target(pv));
-  glViewport(0, 0, pv->fw, pv->fh);
   if (sky_p->id != 0) {
-    set_camera(sky_p, &view, &proj);
-    glint_set_vec3(sky_p, "uEye", eye.x, eye.y, eye.z);
-    glint_set_vec3(sky_p, "uInk", 0.10, 0.10, 0.12);
-    glint_set_int(sky_p, "uBirds", 0);
-    glBindTextureUnit(0, acc_tex);
+    set_camera(sky_p, &view, &proj, eye);
     glint_program_use(sky_p);
     glDrawArrays(GL_TRIANGLES, 0, 3);
   }
-  if (predator_on && falcon_p->id != 0) {
+  glEnable(GL_DEPTH_TEST);
+  glClear(GL_DEPTH_BUFFER_BIT);
+  if (boid_p->id != 0) {
+    set_common(boid_p);
+    set_camera(boid_p, &view, &proj, eye);
+    glint_set_float(boid_p, "uFogDist", box * 5.0);
+    glint_set_float(boid_p, "uSize", 0.34 * sqrt_of(scale));
+    glint_set_float(boid_p, "uTime", sim_time);
+    glint_program_use(boid_p);
+    glDrawArraysInstanced(GL_TRIANGLES, 0, 6, n_boids);
+  }
+  if (falcons_on && falcon_p->id != 0) {
     set_common(falcon_p);
-    set_camera(falcon_p, &view, &proj);
-    glint_set_vec3(falcon_p, "uInk", 0.05, 0.045, 0.05);
-    glint_set_float(falcon_p, "uSize", 1.6 * scale);
+    set_camera(falcon_p, &view, &proj, eye);
+    glint_set_float(falcon_p, "uFogDist", box * 5.0);
+    glint_set_float(falcon_p, "uSize", 1.3 * scale);
     glint_set_float(falcon_p, "uTime", sim_time);
     glint_program_use(falcon_p);
-    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glDrawArraysInstanced(GL_TRIANGLES, 0, 6, n_falcons);
   }
+  if (puff_p->id != 0) {
+    glEnable(GL_PROGRAM_POINT_SIZE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(false);
+    set_common(puff_p);
+    set_camera(puff_p, &view, &proj, eye);
+    glint_set_float(puff_p, "uTime", sim_time);
+    glint_set_float(puff_p, "uSpread", radius * 0.9);
+    glint_set_float(puff_p, "uPointScale", (float32)pv->fh * 0.25 * scale);
+    glint_program_use(puff_p);
+    glDrawArrays(GL_POINTS, 0, 512 * 12);
+    glDepthMask(true);
+    glDisable(GL_BLEND);
+  }
+}
+
+fn tenths(v: float32) -> string {
+  var t: int32 = (int32)(v * 100.0 + 0.5);
+  if (t < 10) { return "0.0{t}"; }
+  if (t < 100) { return "0.{t}"; }
+  return "1.00";
+}
+
+fn status_line(fps: int32) -> string {
+  var g: string = "sep {tenths(mean_genes[0])} ali {tenths(mean_genes[1])} coh {tenths(mean_genes[2])} fear {tenths(mean_genes[3])} speed {tenths(mean_genes[4])}";
+  if (paused) { return "{n_boids} boids  paused  {caught} caught  {g}"; }
+  return "{n_boids} boids  {fps} fps  {caught} caught  {g}";
 }
 
 fn frame(pv: GlintPreview*, user: rawptr) -> bool {
   for i in 0..pv->nevents {
     var e: GlintEvent = pv->events[i];
     if (e.kind == GLINT_EV_KEY_DOWN && e.key == GLINT_KEY_SPACE) { paused = !paused; }
-    if (e.kind == GLINT_EV_KEY_DOWN && e.key == 80) { predator_on = !predator_on; }   // P
+    if (e.kind == GLINT_EV_KEY_DOWN && e.key == 80) { falcons_on = !falcons_on; }   // P
+    if (e.kind == GLINT_EV_KEY_DOWN && e.key == 70) { follow = !follow; }           // F
   }
   var now: float64 = glint_time();
   var dt: float32 = (float32)(now - last);
@@ -241,12 +300,12 @@ fn frame(pv: GlintPreview*, user: rawptr) -> bool {
   if (dt > 0.033) { dt = 0.033; }
   if (run_for > 0.0 && now - start_time > run_for) { glint_set_should_close(pv->ctx, true); }
   if (!paused) { step(dt); }
+  if (step_no % (uint32)15 == (uint32)0) { read_stats(); }
   render(pv);
   frames += 1;
   if (now - fps_time >= 1.0) {
     var fps: int32 = (int32)((float64)frames / (now - fps_time));
-    var s: string = "{n_boids} boids  {fps} fps";
-    if (paused) { s = "{n_boids} boids  paused"; }
+    var s: string = status_line(fps);
     glint_preview_status(pv, s);
     println(s);
     frames = 0;
@@ -277,23 +336,37 @@ fn cbrt(x: float32) -> float32 {
   return r;
 }
 
+// DIR/NNN.ppm into path, after the n bytes of DIR and a '/'
+fn frame_name(path: uint8*, n: int32, i: int32) {
+  path[n + 1] = (uint8)(48 + i / 100);
+  path[n + 2] = (uint8)(48 + (i / 10) % 10);
+  path[n + 3] = (uint8)(48 + i % 10);
+  path[n + 4] = (uint8)46; path[n + 5] = (uint8)112; path[n + 6] = (uint8)112; path[n + 7] = (uint8)109;
+  path[n + 8] = (uint8)0;
+}
+
 fn main(argc: int32, argv: cstring*) -> int32 {
   var headless: cstring = (cstring)0;
   var record: cstring = (cstring)0;
+  var log_steps: int32 = 0;
+  var warm_steps: int32 = 600;
   var a: int32 = 1;
   while (a < argc) {
     if (glint_internal_cstr_is(argv[a], "--boids") && a + 1 < argc) { n_boids = parse_int(argv[a + 1]); a += 1; }
+    else if (glint_internal_cstr_is(argv[a], "--falcons") && a + 1 < argc) { n_falcons = parse_int(argv[a + 1]); a += 1; }
     else if (glint_internal_cstr_is(argv[a], "--headless") && a + 1 < argc) { headless = argv[a + 1]; a += 1; }
     else if (glint_internal_cstr_is(argv[a], "--record") && a + 1 < argc) { record = argv[a + 1]; a += 1; }
+    else if (glint_internal_cstr_is(argv[a], "--steps") && a + 1 < argc) { warm_steps = parse_int(argv[a + 1]); a += 1; }
+    else if (glint_internal_cstr_is(argv[a], "--log") && a + 1 < argc) { log_steps = parse_int(argv[a + 1]); a += 1; }
     else if (glint_internal_cstr_is(argv[a], "--seconds") && a + 1 < argc) { run_for = (float64)parse_int(argv[a + 1]); a += 1; }
     a += 1;
   }
   if (n_boids < 256) { n_boids = 256; }
+  if (n_falcons < 1) { n_falcons = 1; }
+  if (n_falcons > 256) { n_falcons = 256; }
   scale = 1.0;
   if ((float32)n_boids > BASE_BOIDS) { scale = cbrt((float32)n_boids / BASE_BOIDS); }
   box = BASE_BOX * scale;
-  // more birds over the same part of the view: each one hides less of the sky
-  bird_weight = 0.9 / (scale * scale);
   radius = BASE_RADIUS * scale;
   grid = (int32)(2.0 * box / radius);
   var pv: GlintPreview* = (GlintPreview*)0;
@@ -308,7 +381,7 @@ fn main(argc: int32, argv: cstring*) -> int32 {
   if (pv == 0) { print("error: "); print_cstr(glint_error()); println(""); return 1; }
   print("{glint_backend_name(pv->ctx)}, GL {pv->ctx->gl_major}.{pv->ctx->gl_minor}: ");
   print_cstr(glGetString(GL_RENDERER));
-  println(", {n_boids} boids, grid {grid}^3");
+  println(", {n_boids} boids, {n_falcons} falcons, grid {grid}^3");
   var dir: string = "shaders/";
   count_p = prog(dir, GL_COMPUTE_SHADER, "count.comp", 0, "");
   scan_p = prog(dir, GL_COMPUTE_SHADER, "scan.comp", 0, "");
@@ -316,34 +389,48 @@ fn main(argc: int32, argv: cstring*) -> int32 {
   cellsum_p = prog(dir, GL_COMPUTE_SHADER, "cellsum.comp", 0, "");
   hunt_p = prog(dir, GL_COMPUTE_SHADER, "hunt.comp", 0, "");
   steer_p = prog(dir, GL_COMPUTE_SHADER, "steer.comp", 0, "");
+  stats_p = prog(dir, GL_COMPUTE_SHADER, "stats.comp", 0, "");
   sky_p = prog(dir, GL_VERTEX_SHADER, "sky.vert", GL_FRAGMENT_SHADER, "sky.frag");
   boid_p = prog(dir, GL_VERTEX_SHADER, "boid.vert", GL_FRAGMENT_SHADER, "boid.frag");
   falcon_p = prog(dir, GL_VERTEX_SHADER, "falcon.vert", GL_FRAGMENT_SHADER, "falcon.frag");
+  puff_p = prog(dir, GL_VERTEX_SHADER, "puff.vert", GL_FRAGMENT_SHADER, "puff.frag");
   glint_preview_program(pv, count_p); glint_preview_program(pv, scan_p);
   glint_preview_program(pv, scatter_p); glint_preview_program(pv, cellsum_p);
-  glint_preview_program(pv, hunt_p); glint_preview_program(pv, steer_p);
-  glint_preview_program(pv, sky_p); glint_preview_program(pv, boid_p); glint_preview_program(pv, falcon_p);
+  glint_preview_program(pv, hunt_p); glint_preview_program(pv, steer_p); glint_preview_program(pv, stats_p);
+  glint_preview_program(pv, sky_p); glint_preview_program(pv, boid_p);
+  glint_preview_program(pv, falcon_p); glint_preview_program(pv, puff_p);
   make_buffers();
   glGenVertexArrays(1, &vao);
-  glint_preview_orbit(pv, glint_vec3(0.0, 0.0, 0.0), box * 2.1);
-  pv->pitch = -0.2;                          // from below, so the birds are against the sky
+  glint_preview_orbit(pv, glint_vec3(0.0, 0.0, 0.0), box * 2.0);
+  pv->pitch = -0.28;                         // from below, so the birds are against the sky
+  pv->yaw = 1.3;                             // the low sun ahead and to the side, lighting the flock from the side
   last = glint_time();
   fps_time = last;
   start_time = last;
   if (headless != 0) {
+    // --log N: every N steps print time, caught and the average genes, as CSV
+    if (log_steps > 0) { println("seconds,caught,separation,alignment,cohesion,fear,speed"); }
     var t0: float64 = glint_time();
-    for i in 0..600 { step(1.0 / 60.0); }
+    for i in 0..warm_steps {
+      step(1.0 / 60.0);
+      if (log_steps > 0 && i % log_steps == 0) {
+        read_stats();
+        println("{(int32)sim_time},{caught},{tenths(mean_genes[0])},{tenths(mean_genes[1])},{tenths(mean_genes[2])},{tenths(mean_genes[3])},{tenths(mean_genes[4])}");
+      }
+    }
     glFinish();
     var t1: float64 = glint_time();
-    println("600 steps in {(int32)((t1 - t0) * 1000.0)} ms ({(int32)((t1 - t0) * 1000000.0 / 600.0)} us a step)");
+    println("{warm_steps} steps in {(int32)((t1 - t0) * 1000.0)} ms ({(int32)((t1 - t0) * 1000000.0 / (float64)warm_steps)} us a step)");
     profile = true;
     for i in 0..60 { step(1.0 / 60.0); }
+    read_stats();
     profile = false;
-    var names: string[6] = ["count", "scan", "scatter", "cell sums", "falcon", "steer"];
-    for k in 0..6 { println("  {names[k]}: {(int32)(pass_s[k] * 1000000.0 / 60.0)} us"); }
+    var names: string[7] = ["count", "scan", "scatter", "cell sums", "falcons", "steer", "stats"];
+    for k in 0..7 { println("  {names[k]}: {(int32)(pass_s[k] * 1000000.0 / 60.0)} us"); }
     var t2: float64 = glint_time();
     for i in 0..120 {
       step(1.0 / 60.0);
+      if (i % 15 == 0) { read_stats(); }
       glint_preview_begin(pv);
       render(pv);
       glint_preview_end(pv, true);
@@ -352,6 +439,7 @@ fn main(argc: int32, argv: cstring*) -> int32 {
     var t3: float64 = glint_time();
     var ms: float64 = (t3 - t2) * 1000.0 / 120.0;
     println("step and draw at 1280x720: {(int32)(ms * 10.0) / 10}.{(int32)(ms * 10.0) % 10} ms a frame ({(int32)(1000.0 / ms)} fps)");
+    println(status_line((int32)(1000.0 / ms)));
     var px: uint8* = (uint8*)malloc(1280 * 720 * 4);
     glint_read_rgba(pv->ctx, px);
     glint_write_ppm(headless, 1280, 720, px);
@@ -363,17 +451,13 @@ fn main(argc: int32, argv: cstring*) -> int32 {
       path[n] = (uint8)47;                   // '/'
       for i in 0..240 {
         step(1.0 / 30.0);
+        if (i % 8 == 0) { read_stats(); }
         pv->yaw = pv->yaw + 0.004;
         glint_preview_begin(pv);
         render(pv);
         glint_preview_end(pv, true);
         glint_read_rgba(pv->ctx, px);
-        // DIR/NNN.ppm
-        path[n + 1] = (uint8)(48 + i / 100);
-        path[n + 2] = (uint8)(48 + (i / 10) % 10);
-        path[n + 3] = (uint8)(48 + i % 10);
-        path[n + 4] = (uint8)46; path[n + 5] = (uint8)112; path[n + 6] = (uint8)112; path[n + 7] = (uint8)109;
-        path[n + 8] = (uint8)0;
+        frame_name(&path[0], n, i);
         glint_write_ppm((cstring)&path[0], 1280, 720, px);
       }
     }

@@ -8,4 +8,5 @@ void main() {
   uint j = cellStart[boidCell[i]] + boidRank[i];
   posB[j] = posA[i];
   velB[j] = velA[i];
+  geneB[j] = geneA[i];
 }

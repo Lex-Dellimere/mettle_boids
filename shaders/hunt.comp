@@ -1,39 +1,45 @@
 #version 430 core
-// Step 5: the falcon, one thread. It picks a boid, flies at it faster than any boid
-// can fly and turns at a limited rate. When it gets within reach of the boid,
-// or has chased it for too long, it picks another. hunt[0] = position,
-// hunt[1] = velocity, hunt[2].x = the boid it chases, hunt[2].y = seconds chased.
-layout(local_size_x = 1) in;
+// Step 5: the falcons, one thread each. A falcon picks a straggler, flies at it
+// faster than any boid and turns at a limited rate. When it gets there, or has
+// chased it for five seconds, it picks another. To pick, it looks at 24 boids
+// at random and takes the one with the fewest boids around it.
+layout(local_size_x = 64) in;
 #include "common.glsl"
 uniform float uDt;
 uniform float uSpeed;
 uniform float uTurn;
 uniform uint uSeed;
 
-uint pick(uint seed) {
-  uint x = seed * 747796405u + 2891336453u;
-  x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
-  return ((x >> 22u) ^ x) % uCount;
+uint pickStraggler(uint f) {
+  uint best = hash(uSeed * 97u + f * 7919u) % uCount;
+  float fewest = 1e30;
+  for (uint k = 0u; k < 24u; k++) {
+    uint s = hash(uSeed * 131u + f * 7919u + k * 104729u + 1u) % uCount;
+    float around = velA[s].w;
+    if (around < fewest) { fewest = around; best = s; }
+  }
+  return best;
 }
 
 void main() {
-  vec3 p = hunt[0].xyz;
-  vec3 v = hunt[1].xyz;
-  uint target = uint(hunt[2].x) % uCount;
-  float chased = hunt[2].y + uDt;
+  uint f = gl_GlobalInvocationID.x;
+  if (f >= uFalcons) { return; }
+  vec3 p = hunt[3u * f].xyz;
+  vec3 v = hunt[3u * f + 1u].xyz;
+  uint target = uint(hunt[3u * f + 2u].x) % uCount;
+  float chased = hunt[3u * f + 2u].y + uDt;
   // posA is sorted again every step, so the slot holds a boid near the last
   // one rather than the same boid. The falcon chases whatever is there.
-  vec3 t = posA[target].xyz;
-  vec3 to = t - p;
-  float dist = length(to);
-  if (dist < uRadius || chased > 6.0) {
-    target = pick(uSeed);
+  vec3 to = posA[target].xyz - p;
+  if (length(to) < uRadius || chased > 5.0) {
+    target = pickStraggler(f);
     chased = 0.0;
+    to = posA[target].xyz - p;
   }
-  vec3 want = normalize(to) * uSpeed;
-  v = normalize(mix(v, want, clamp(uTurn * uDt, 0.0, 1.0))) * uSpeed;
+  vec3 want = normalize(to + vec3(1e-4)) * uSpeed;
+  v = normalize(mix(v, want, clamp(uTurn * uDt, 0.0, 1.0)) + vec3(1e-5)) * uSpeed;
   p += v * uDt;
-  hunt[0] = vec4(p, 1.0);
-  hunt[1] = vec4(v, 0.0);
-  hunt[2] = vec4(float(target), chased, 0.0, 0.0);
+  hunt[3u * f] = vec4(p, 1.0);
+  hunt[3u * f + 1u] = vec4(v, 0.0);
+  hunt[3u * f + 2u] = vec4(float(target), chased, 0.0, 0.0);
 }
