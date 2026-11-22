@@ -27,3 +27,6 @@ uint cellIndex(ivec3 c) { return uint((c.z * uGrid + c.y) * uGrid + c.x); }
 layout(std430, binding = 8) buffer CellPos { ivec4 cellPos[]; };
 layout(std430, binding = 9) buffer CellVel { ivec4 cellVel[]; };
 const float SUM_SCALE = 256.0;
+
+// The falcon's state, written by hunt.comp (see there).
+layout(std430, binding = 10) buffer Hunt { vec4 hunt[]; };

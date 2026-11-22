@@ -1,7 +1,7 @@
 #version 430 core
-// Step 5: the boids rules. Separation (don't crowd), alignment (fly the same
-// way) and cohesion (stay together), plus staying inside the box and fleeing
-// the predator.
+// Step 6: the boids rules. Separation (don't crowd), alignment (fly the same
+// way) and cohesion (stay together), plus a pull back toward the roost and
+// fleeing the falcon.
 //
 // A boid with few boids in the 27 cells around it looks at each of them. A boid
 // in a crowd uses the cell sums for alignment and cohesion, and the boids next
@@ -15,8 +15,8 @@ uniform float uAlignment;
 uniform float uCohesion;
 uniform float uMinSpeed;
 uniform float uMaxSpeed;
-uniform vec3 uPredator;
 uniform float uPredatorOn;
+uniform float uRoost;     // how far from the middle the flock may roam before it is pulled back
 
 const float EXACT_LIMIT = 64.0;   // up to this many boids around, look at each one
 const uint SEP_SAMPLE = 16u;      // cell-mates on each side used for separation in a crowd
@@ -94,17 +94,20 @@ void main() {
     acc += (ali / n - v) * uAlignment;
     acc += (coh / n - p) * uCohesion;
   }
-  // a soft wall: steer back in when near the edge of the box
-  vec3 edge = uBox * 0.8 - abs(p);
-  acc += -sign(p) * max(-edge, 0.0) * 2.0;
-  // flee the predator
-  vec3 fp = p - uPredator;
+  // past the roost distance, turn back toward the middle; the flock roams
+  // further sideways than up and down, so it spreads out like a murmuration
+  vec3 q = p * vec3(1.0, 1.8, 1.0);
+  float out_by = length(q) - uRoost;
+  if (out_by > 0.0) { acc -= normalize(q) * out_by * 1.2; }
+  // flee the falcon
+  vec3 fp = p - hunt[0].xyz;
   float fd = length(fp);
-  if (uPredatorOn > 0.5 && fd < uRadius * 4.0) { acc += normalize(fp) * (uRadius * 4.0 - fd) * 6.0; }
+  float fear = uRadius * 5.0;
+  if (uPredatorOn > 0.5 && fd < fear && fd > 1e-4) { acc += fp / fd * (fear - fd) * 8.0; }
   v += acc * uDt;
   float sp = length(v);
   v = v / max(sp, 1e-5) * clamp(sp, uMinSpeed, uMaxSpeed);
-  p += v * uDt;
+  p = clamp(p + v * uDt, vec3(-uBox * 0.98), vec3(uBox * 0.98));
   posA[i] = vec4(p, 1.0);
   velA[i] = vec4(v, n);                              // w = boids around, for colour
 }

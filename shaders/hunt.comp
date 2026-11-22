@@ -1,0 +1,39 @@
+#version 430 core
+// Step 5: the falcon, one thread. It picks a boid, flies at it faster than any boid
+// can fly and turns at a limited rate. When it gets within reach of the boid,
+// or has chased it for too long, it picks another. hunt[0] = position,
+// hunt[1] = velocity, hunt[2].x = the boid it chases, hunt[2].y = seconds chased.
+layout(local_size_x = 1) in;
+#include "common.glsl"
+uniform float uDt;
+uniform float uSpeed;
+uniform float uTurn;
+uniform uint uSeed;
+
+uint pick(uint seed) {
+  uint x = seed * 747796405u + 2891336453u;
+  x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
+  return ((x >> 22u) ^ x) % uCount;
+}
+
+void main() {
+  vec3 p = hunt[0].xyz;
+  vec3 v = hunt[1].xyz;
+  uint target = uint(hunt[2].x) % uCount;
+  float chased = hunt[2].y + uDt;
+  // posA is sorted again every step, so the slot holds a boid near the last
+  // one rather than the same boid. The falcon chases whatever is there.
+  vec3 t = posA[target].xyz;
+  vec3 to = t - p;
+  float dist = length(to);
+  if (dist < uRadius || chased > 6.0) {
+    target = pick(uSeed);
+    chased = 0.0;
+  }
+  vec3 want = normalize(to) * uSpeed;
+  v = normalize(mix(v, want, clamp(uTurn * uDt, 0.0, 1.0))) * uSpeed;
+  p += v * uDt;
+  hunt[0] = vec4(p, 1.0);
+  hunt[1] = vec4(v, 0.0);
+  hunt[2] = vec4(float(target), chased, 0.0, 0.0);
+}
