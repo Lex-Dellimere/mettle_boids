@@ -20,3 +20,10 @@ ivec3 cellOf(vec3 p) {
 }
 
 uint cellIndex(ivec3 c) { return uint((c.z * uGrid + c.y) * uGrid + c.x); }
+
+// Per-cell sums, written by cellsum.comp: the positions and velocities of the
+// boids in each cell added up, in fixed point (SUM_SCALE steps per unit) so
+// threads can add their parts with integer atomics.
+layout(std430, binding = 8) buffer CellPos { ivec4 cellPos[]; };
+layout(std430, binding = 9) buffer CellVel { ivec4 cellVel[]; };
+const float SUM_SCALE = 256.0;

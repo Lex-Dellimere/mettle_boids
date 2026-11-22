@@ -1,0 +1,35 @@
+#version 430 core
+// Step 4: add up the positions and velocities of the boids in each cell, so a
+// boid in a crowd can read 27 sums instead of every neighbour. Each thread takes
+// RUN boids in sorted order, so the work is the same however crowded a cell is,
+// and adds what it summed for each cell with one atomic per value.
+layout(local_size_x = 256) in;
+#include "common.glsl"
+const uint RUN = 32u;
+
+void flush(uint c, ivec3 p, ivec3 v) {
+  atomicAdd(cellPos[c].x, p.x); atomicAdd(cellPos[c].y, p.y); atomicAdd(cellPos[c].z, p.z);
+  atomicAdd(cellVel[c].x, v.x); atomicAdd(cellVel[c].y, v.y); atomicAdd(cellVel[c].z, v.z);
+}
+
+void main() {
+  uint first = gl_GlobalInvocationID.x * RUN;
+  if (first >= uCount) { return; }
+  uint last = min(first + RUN, uCount);
+  uint cur = cellIndex(cellOf(posB[first].xyz));
+  ivec3 p = ivec3(0);
+  ivec3 v = ivec3(0);
+  for (uint j = first; j < last; j++) {
+    vec3 bp = posB[j].xyz;
+    uint c = cellIndex(cellOf(bp));
+    if (c != cur) {
+      flush(cur, p, v);
+      cur = c;
+      p = ivec3(0);
+      v = ivec3(0);
+    }
+    p += ivec3(round(bp * SUM_SCALE));
+    v += ivec3(round(velB[j].xyz * SUM_SCALE));
+  }
+  flush(cur, p, v);
+}
