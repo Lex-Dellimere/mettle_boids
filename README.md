@@ -10,7 +10,7 @@ On an RTX 4070 laptop, 131,072 birds take about 0.3 ms a step, and 10,000,000 bi
 
 ## Build and run
 
-Needs Glint checked out at `../mettle/glint` and a GPU with OpenGL 4.3 or newer.
+Needs the Mettle compiler, mbuild and a GPU with OpenGL 4.3 or newer. mbuild fetches Glint from the registry.
 
 ```bash
 mbuild run boids

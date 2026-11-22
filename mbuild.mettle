@@ -10,5 +10,5 @@ fn project() {
 }
 
 fn deps() {
-  mb_dep_path("glint", "../mettle/glint");
+  mb_dep("glint", "0.1.1");
 }
