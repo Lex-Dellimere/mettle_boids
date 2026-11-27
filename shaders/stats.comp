@@ -1,7 +1,5 @@
 #version 430 core
 
-// gene and position sums over 65536 boids
-
 layout(local_size_x = 256) in;
 
 #include "common.glsl"

@@ -1,7 +1,5 @@
 #version 430 core
 
-// fullscreen triangle, with each corner's point on the far plane
-
 uniform mat4 uViewProj;
 out vec4 vFar;
 

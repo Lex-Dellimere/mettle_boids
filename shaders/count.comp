@@ -1,8 +1,6 @@
 #version 430 core
 
-// boids per cell, and each boid's slot in its cell.
-// boids come in sorted from the last step, so each run of one cell
-// in a workgroup takes all its slots with a single atomicAdd.
+// one atomicAdd per run of boids in a cell
 
 layout(local_size_x = 256) in;
 
@@ -21,7 +19,7 @@ void main() {
   cell[t] = live ? cellIndex(cellOf(posA[i].xyz)) : 0xFFFFFFFFu;
   barrier();
 
-  // segmented scan of ones gives the place in the run
+  // place in the run
   pos[t] = 1u;
   first[t] = (t == 0u || cell[t] != cell[t - 1u]) ? 1u : 0u;
   barrier();

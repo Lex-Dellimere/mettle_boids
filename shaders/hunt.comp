@@ -1,7 +1,5 @@
 #version 430 core
 
-// one thread per falcon, chasing a straggler for up to 5 s
-
 layout(local_size_x = 64) in;
 
 #include "common.glsl"
@@ -11,7 +9,6 @@ uniform float uSpeed;
 uniform float uTurn;
 uniform uint uSeed;
 
-// fewest neighbours out of 24 random boids
 uint pickStraggler(uint f) {
   uint best = hash(uSeed * 97u + f * 7919u) % uCount;
   float fewest = 1e30;
@@ -38,7 +35,7 @@ void main() {
   uint target = uint(hunt[3u * f + 2u].x) % uCount;
   float chased = hunt[3u * f + 2u].y + uDt;
 
-  // slots get re-sorted, so this is whoever is there now
+  // the slot holds whoever sorted into it
   vec3 to = posA[target].xyz - p;
   if (length(to) < uRadius || chased > 5.0) {
     target = pickStraggler(f);

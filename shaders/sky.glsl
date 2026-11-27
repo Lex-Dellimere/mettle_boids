@@ -1,5 +1,3 @@
-// evening sky
-
 const vec3 SUN = normalize(vec3(-0.62, 0.10, -0.78));
 const vec3 SUN_COLOR = vec3(1.0, 0.78, 0.52);
 

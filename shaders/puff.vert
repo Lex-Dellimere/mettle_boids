@@ -1,7 +1,5 @@
 #version 430 core
 
-// 12 feathers per catch, drifting and falling for 1.5 s
-
 #include "common.glsl"
 
 uniform mat4 uViewProj;

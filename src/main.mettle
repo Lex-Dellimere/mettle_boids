@@ -1,18 +1,15 @@
-// boids that evolve under falcons, all on the GPU.
-// keys: drag orbits, scroll zooms, R resets, F follows, Space pauses, P falcons.
-
 import "std/io";
 import "std/mem";
 import "glint/glint_preview";
 
 extern fn bo_getenv(name: cstring) -> cstring = "getenv";
 
-// sized for 131072 birds, scaled by the cube root past that
+// lengths grow with the cube root past this
 const BASE_BOIDS: float32 = 131072.0;
 const BASE_BOX: float32 = 60.0;
 const BASE_RADIUS: float32 = 3.0;
 
-// buffer bindings, the same as common.glsl
+// bindings in common.glsl
 const POS_A: int32 = 0;
 const VEL_A: int32 = 1;
 const POS_B: int32 = 2;
@@ -119,7 +116,6 @@ fn set_seed(p: GlintProgram*) {
   set_uint(p, "uSeed", step_no * (uint32)2654435761 + (uint32)1);
 }
 
-// random cloud, random genes
 fn make_flock() {
   var n: int64 = (int64)n_boids;
   var pos: float32* = (float32*)malloc(n * 16);
@@ -153,7 +149,6 @@ fn make_flock() {
   free((rawptr)genes);
 }
 
-// falcons start in a ring above the flock
 fn make_falcons() {
   var hunt: float32* = (float32*)calloc((int64)n_falcons * 12, 4);
 
@@ -197,7 +192,6 @@ fn make_buffers() {
   }
 }
 
-// 64 birds per instance, two triangles each, see bird.glsl
 fn make_mesh() {
   var idx: uint16[384];
   for b in 0..PER_INSTANCE {
@@ -238,7 +232,9 @@ fn read_stats() {
     return;
   }
 
-  glClearNamedBufferSubData(bufs[STATS], GL_R32UI, 4, 36, GL_RED_INTEGER, GL_UNSIGNED_INT, (rawptr)0);
+  // everything but the caught count
+  glClearNamedBufferSubData(bufs[STATS], GL_R32UI, 4, 36,
+                            GL_RED_INTEGER, GL_UNSIGNED_INT, (rawptr)0);
   glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
   set_common(stats_p);
   run_pass(stats_p, 256, 6);
@@ -264,7 +260,6 @@ fn ready() -> bool {
     && cellsum_p->id != 0 && hunt_p->id != 0 && steer_p->id != 0;
 }
 
-// count, scan, scatter, cell sums, falcons, steer
 fn step(dt: float32) {
   if (!ready()) {
     return;
@@ -391,7 +386,9 @@ fn tenths(v: float32) -> string {
 }
 
 fn status_line(fps: int32) -> string {
-  var g: string = "sep {tenths(mean_genes[0])} ali {tenths(mean_genes[1])} coh {tenths(mean_genes[2])} fear {tenths(mean_genes[3])} speed {tenths(mean_genes[4])}";
+  var g: string = "sep {tenths(mean_genes[0])} ali {tenths(mean_genes[1])}";
+  g = g + " coh {tenths(mean_genes[2])} fear {tenths(mean_genes[3])}";
+  g = g + " speed {tenths(mean_genes[4])}";
   if (paused) {
     return "{n_boids} boids  paused  {caught} caught  {g}";
   }
@@ -478,7 +475,7 @@ fn cbrt(x: float32) -> float32 {
   return r;
 }
 
-// path is the folder and a slash, n long. appends NNN.ppm
+// appends NNN.ppm after the folder
 fn frame_name(path: uint8*, n: int32, i: int32) {
   path[n + 1] = (uint8)(48 + i / 100);
   path[n + 2] = (uint8)(48 + (i / 10) % 10);
@@ -504,13 +501,17 @@ fn headless(pv: GlintPreview*, out: cstring, record: cstring, warm_steps: int32,
   for i in 0..warm_steps {
     step(1.0 / 60.0);
 
-    // a long unsynced queue came back as zeros when another program shared the GPU
+    // a long queue broke when the GPU was shared
     if (i % 60 == 59) {
       glFinish();
     }
     if (log_steps > 0 && i % log_steps == 0) {
       read_stats();
-      println("{(int32)sim_time},{caught},{tenths(mean_genes[0])},{tenths(mean_genes[1])},{tenths(mean_genes[2])},{tenths(mean_genes[3])},{tenths(mean_genes[4])}");
+      var row: string = "{(int32)sim_time},{caught}";
+      for g in 0..5 {
+        row = row + ",{tenths(mean_genes[g])}";
+      }
+      println(row);
     }
   }
   glFinish();
@@ -558,7 +559,6 @@ fn headless(pv: GlintPreview*, out: cstring, record: cstring, warm_steps: int32,
   glint_read_rgba(pv->ctx, px);
   glint_write_ppm(out, W, H, px);
 
-  // --record DIR saves 240 frames while the camera turns
   if (record != 0) {
     var path: uint8[512];
     var n: int32 = 0;
@@ -673,7 +673,10 @@ fn main(argc: int32, argv: cstring*) -> int32 {
   puff_p = prog(GL_VERTEX_SHADER, "puff.vert", GL_FRAGMENT_SHADER, "puff.frag");
 
   // hot reload
-  var all: GlintProgram*[11] = [count_p, scan_p, scatter_p, cellsum_p, hunt_p, steer_p, stats_p, sky_p, boid_p, falcon_p, puff_p];
+  var all: GlintProgram*[11] = [
+    count_p, scan_p, scatter_p, cellsum_p, hunt_p, steer_p,
+    stats_p, sky_p, boid_p, falcon_p, puff_p
+  ];
   for k in 0..11 {
     glint_preview_program(pv, all[k]);
   }
@@ -681,7 +684,6 @@ fn main(argc: int32, argv: cstring*) -> int32 {
   make_buffers();
   make_mesh();
 
-  // look up at the flock against the low sun
   glint_preview_orbit(pv, glint_vec3(0.0, 0.0, 0.0), box * 2.0);
   pv->pitch = -0.28;
   pv->yaw = 1.3;

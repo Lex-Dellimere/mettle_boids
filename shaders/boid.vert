@@ -18,7 +18,7 @@ void main() {
   vec4 pos = posA[i];
   float fear = float(geneA[i] >> 24u) / 255.0;
 
-  // slate flees late, amber flees early, faster is lighter
+  // amber flees early, slate late
   vec3 late = vec3(0.30, 0.38, 0.50);
   vec3 early = vec3(0.86, 0.55, 0.22);
   vec3 base = mix(late, early, smoothstep(0.2, 0.9, fear)) * (0.6 + 0.55 * pos.w);

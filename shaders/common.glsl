@@ -1,5 +1,3 @@
-// shared by the compute shaders. a cell is as wide as a boid sees.
-
 layout(std430, binding = 0) buffer PosA { vec4 posA[]; };
 layout(std430, binding = 1) buffer VelA { vec4 velA[]; };
 layout(std430, binding = 2) buffer PosB { vec4 posB[]; };
@@ -8,22 +6,21 @@ layout(std430, binding = 4) buffer CellCount { uint cellCount[]; };
 layout(std430, binding = 5) buffer CellStart { uint cellStart[]; };
 layout(std430, binding = 6) buffer BoidRank { uint boidRank[]; };
 
-// fixed point so atomicAdd works
+// fixed point for atomicAdd
 layout(std430, binding = 7) buffer CellPos { ivec4 cellPos[]; };
 layout(std430, binding = 8) buffer CellVel { ivec4 cellVel[]; };
 const float SUM_SCALE = 256.0;
 
-// per falcon: position, velocity, (target, seconds chased)
+// per falcon position, velocity, target and time chased
 layout(std430, binding = 9) buffer Hunt { vec4 hunt[]; };
 
-// separation, alignment, cohesion, fear. speed is in posA.w
+// 4 genes, speed is in posA.w
 layout(std430, binding = 10) buffer GeneA { uint geneA[]; };
 layout(std430, binding = 11) buffer GeneB { uint geneB[]; };
 
-// caught, 5 gene sums, 3 position sums, sample size, puffs made
+// caught, gene sums, position sums, samples, puffs
 layout(std430, binding = 12) buffer Stats { int stats[]; };
 
-// where and when birds got caught
 layout(std430, binding = 13) buffer Puffs { vec4 puff[]; };
 const uint PUFFS = 512u;
 

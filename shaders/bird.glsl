@@ -1,5 +1,4 @@
-// needs sky.glsl. 64 birds per instance, 4 corners each:
-// 0 nose, 1 left tip, 2 tail, 3 right tip. the tips light their wing.
+// corners 0 nose, 1 left tip, 2 tail, 3 right tip
 
 const uint PER_INSTANCE = 64u;
 
@@ -42,7 +41,6 @@ vec3 light(vec3 base, vec3 n, vec3 pos) {
   float sky = 0.5 + 0.5 * n.y;
   vec3 c = base * (vec3(0.48, 0.53, 0.60) * sky + SUN_COLOR * sun * 0.9);
 
-  // rim light when the sun is behind the bird
   float back = max(dot(-toEye, SUN), 0.0);
   float edge = 1.0 - abs(dot(n, toEye));
   c += SUN_COLOR * edge * edge * back * 0.55;
@@ -73,7 +71,6 @@ void drawBird(vec3 pos, vec3 vel, vec3 base, float flap) {
   }
 }
 
-// past the last bird, collapse to a point so nothing draws
 bool skipBird(uint i) {
   if (i < uBirds) {
     return false;

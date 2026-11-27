@@ -1,8 +1,6 @@
 #version 430 core
 
-// position and velocity sums per cell. boids are sorted by cell, so a
-// workgroup adds up each run in shared memory and the last boid of the
-// run adds the total into the cell.
+// one atomicAdd per run of boids in a cell
 
 layout(local_size_x = 256) in;
 
