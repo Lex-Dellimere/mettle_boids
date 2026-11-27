@@ -5,7 +5,7 @@
 
 layout(std430, binding = 0) readonly buffer PosA { vec4 posA[]; };
 layout(std430, binding = 1) readonly buffer VelA { vec4 velA[]; };
-layout(std430, binding = 11) readonly buffer GeneA { uint geneA[]; };
+layout(std430, binding = 10) readonly buffer GeneA { uint geneA[]; };
 
 uniform float uTime;
 

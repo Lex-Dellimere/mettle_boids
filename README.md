@@ -8,7 +8,7 @@ Every step, compute shaders put the birds into a grid, sort them by cell and add
 
 The birds draw straight from the simulation buffers with one instanced draw call, 64 birds to an instance. Each bird is 4 corners and 2 flat shaded triangles, and only the two wing tips work out light and fog.
 
-On an RTX 4070 laptop, 131,072 birds take about 0.3 ms a step. 10,000,000 birds take about 15 ms a step and 4.5 ms to draw, and run at about 48 fps in a 1280x720 window.
+On an RTX 4070 laptop, 131,072 birds take about 0.3 ms a step. 10,000,000 birds take about 11 ms a step and 4.5 ms to draw, and run at about 55 fps in a 1280x720 window.
 
 ## Build and run
 

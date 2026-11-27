@@ -3,7 +3,7 @@
 #include "sky.glsl"
 #include "bird.glsl"
 
-layout(std430, binding = 10) readonly buffer Hunt { vec4 hunt[]; };
+layout(std430, binding = 9) readonly buffer Hunt { vec4 hunt[]; };
 
 uniform float uTime;
 

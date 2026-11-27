@@ -12,7 +12,22 @@ const BASE_BOIDS: float32 = 131072.0;
 const BASE_BOX: float32 = 60.0;
 const BASE_RADIUS: float32 = 3.0;
 
-const NBUF: int32 = 15;
+// buffer bindings, the same as common.glsl
+const POS_A: int32 = 0;
+const VEL_A: int32 = 1;
+const POS_B: int32 = 2;
+const VEL_B: int32 = 3;
+const CELL_COUNT: int32 = 4;
+const CELL_START: int32 = 5;
+const BOID_RANK: int32 = 6;
+const CELL_POS: int32 = 7;
+const CELL_VEL: int32 = 8;
+const HUNT: int32 = 9;
+const GENE_A: int32 = 10;
+const GENE_B: int32 = 11;
+const STATS: int32 = 12;
+const PUFFS: int32 = 13;
+const NBUF: int32 = 14;
 const PER_INSTANCE: int32 = 64;
 const W: int32 = 1280;
 const H: int32 = 720;
@@ -36,7 +51,7 @@ var boid_p: GlintProgram* = (GlintProgram*)0;
 var falcon_p: GlintProgram* = (GlintProgram*)0;
 var puff_p: GlintProgram* = (GlintProgram*)0;
 
-var bufs: uint32[15];
+var bufs: uint32[14];
 var index_buf: uint32 = 0;
 var vao: uint32 = 0;
 
@@ -129,9 +144,9 @@ fn make_flock() {
     genes[i] = g;
   }
 
-  glNamedBufferData(bufs[0], n * 16, (rawptr)pos, GL_DYNAMIC_COPY);
-  glNamedBufferData(bufs[1], n * 16, (rawptr)vel, GL_DYNAMIC_COPY);
-  glNamedBufferData(bufs[11], n * 4, (rawptr)genes, GL_DYNAMIC_COPY);
+  glNamedBufferData(bufs[POS_A], n * 16, (rawptr)pos, GL_DYNAMIC_COPY);
+  glNamedBufferData(bufs[VEL_A], n * 16, (rawptr)vel, GL_DYNAMIC_COPY);
+  glNamedBufferData(bufs[GENE_A], n * 4, (rawptr)genes, GL_DYNAMIC_COPY);
 
   free((rawptr)pos);
   free((rawptr)vel);
@@ -154,7 +169,7 @@ fn make_falcons() {
     hunt[b + 8] = (float32)(f * 7919 % n_boids);
   }
 
-  glNamedBufferData(bufs[10], (int64)n_falcons * 48, (rawptr)hunt, GL_DYNAMIC_COPY);
+  glNamedBufferData(bufs[HUNT], (int64)n_falcons * 48, (rawptr)hunt, GL_DYNAMIC_COPY);
   free((rawptr)hunt);
 }
 
@@ -166,17 +181,16 @@ fn make_buffers() {
   make_flock();
   make_falcons();
 
-  glNamedBufferData(bufs[2], n * 16, (rawptr)0, GL_DYNAMIC_COPY);
-  glNamedBufferData(bufs[3], n * 16, (rawptr)0, GL_DYNAMIC_COPY);
-  glNamedBufferData(bufs[4], cells * 4, (rawptr)0, GL_DYNAMIC_COPY);
-  glNamedBufferData(bufs[5], cells * 4, (rawptr)0, GL_DYNAMIC_COPY);
-  glNamedBufferData(bufs[6], n * 4, (rawptr)0, GL_DYNAMIC_COPY);
-  glNamedBufferData(bufs[7], n * 4, (rawptr)0, GL_DYNAMIC_COPY);
-  glNamedBufferData(bufs[8], cells * 16, (rawptr)0, GL_DYNAMIC_COPY);
-  glNamedBufferData(bufs[9], cells * 16, (rawptr)0, GL_DYNAMIC_COPY);
-  glNamedBufferData(bufs[12], n * 4, (rawptr)0, GL_DYNAMIC_COPY);
-  glNamedBufferData(bufs[13], 64, (rawptr)0, GL_DYNAMIC_COPY);
-  glNamedBufferData(bufs[14], 512 * 16, (rawptr)0, GL_DYNAMIC_COPY);
+  glNamedBufferData(bufs[POS_B], n * 16, (rawptr)0, GL_DYNAMIC_COPY);
+  glNamedBufferData(bufs[VEL_B], n * 16, (rawptr)0, GL_DYNAMIC_COPY);
+  glNamedBufferData(bufs[CELL_COUNT], cells * 4, (rawptr)0, GL_DYNAMIC_COPY);
+  glNamedBufferData(bufs[CELL_START], cells * 4, (rawptr)0, GL_DYNAMIC_COPY);
+  glNamedBufferData(bufs[BOID_RANK], n * 4, (rawptr)0, GL_DYNAMIC_COPY);
+  glNamedBufferData(bufs[CELL_POS], cells * 16, (rawptr)0, GL_DYNAMIC_COPY);
+  glNamedBufferData(bufs[CELL_VEL], cells * 16, (rawptr)0, GL_DYNAMIC_COPY);
+  glNamedBufferData(bufs[GENE_B], n * 4, (rawptr)0, GL_DYNAMIC_COPY);
+  glNamedBufferData(bufs[STATS], 64, (rawptr)0, GL_DYNAMIC_COPY);
+  glNamedBufferData(bufs[PUFFS], 512 * 16, (rawptr)0, GL_DYNAMIC_COPY);
 
   for b in 0..NBUF {
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, (uint32)b, bufs[b]);
@@ -224,13 +238,13 @@ fn read_stats() {
     return;
   }
 
-  glClearNamedBufferSubData(bufs[13], GL_R32UI, 4, 36, GL_RED_INTEGER, GL_UNSIGNED_INT, (rawptr)0);
+  glClearNamedBufferSubData(bufs[STATS], GL_R32UI, 4, 36, GL_RED_INTEGER, GL_UNSIGNED_INT, (rawptr)0);
   glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
   set_common(stats_p);
   run_pass(stats_p, 256, 6);
 
   var s: int32[11];
-  glGetNamedBufferSubData(bufs[13], 0, 44, (rawptr)&s[0]);
+  glGetNamedBufferSubData(bufs[STATS], 0, 44, (rawptr)&s[0]);
   caught = s[0];
 
   var k: float32 = (float32)s[9];
@@ -257,9 +271,9 @@ fn step(dt: float32) {
   }
   var groups: int32 = (n_boids + 255) / 256;
 
-  glClearNamedBufferData(bufs[4], GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT, (rawptr)0);
-  glClearNamedBufferData(bufs[8], GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT, (rawptr)0);
-  glClearNamedBufferData(bufs[9], GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT, (rawptr)0);
+  glClearNamedBufferData(bufs[CELL_COUNT], GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT, (rawptr)0);
+  glClearNamedBufferData(bufs[CELL_POS], GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT, (rawptr)0);
+  glClearNamedBufferData(bufs[CELL_VEL], GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT, (rawptr)0);
   glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
 
   set_common(count_p);
@@ -272,7 +286,7 @@ fn step(dt: float32) {
   run_pass(count_p, groups, 0);
   run_pass(scan_p, 1, 1);
   run_pass(scatter_p, groups, 2);
-  run_pass(cellsum_p, (n_boids / 32 + 256) / 256, 3);
+  run_pass(cellsum_p, groups, 3);
 
   if (falcons_on) {
     glint_set_float(hunt_p, "uDt", dt);
@@ -489,6 +503,11 @@ fn headless(pv: GlintPreview*, out: cstring, record: cstring, warm_steps: int32,
   var t0: float64 = glint_time();
   for i in 0..warm_steps {
     step(1.0 / 60.0);
+
+    // a long unsynced queue came back as zeros when another program shared the GPU
+    if (i % 60 == 59) {
+      glFinish();
+    }
     if (log_steps > 0 && i % log_steps == 0) {
       read_stats();
       println("{(int32)sim_time},{caught},{tenths(mean_genes[0])},{tenths(mean_genes[1])},{tenths(mean_genes[2])},{tenths(mean_genes[3])},{tenths(mean_genes[4])}");

@@ -1,18 +1,53 @@
 #version 430 core
 
-// boids per cell, and each boid's slot in its cell
+// boids per cell, and each boid's slot in its cell.
+// boids come in sorted from the last step, so each run of one cell
+// in a workgroup takes all its slots with a single atomicAdd.
 
 layout(local_size_x = 256) in;
 
 #include "common.glsl"
 
+shared uint cell[256];
+shared uint pos[256];
+shared uint first[256];
+shared uint base[256];
+
 void main() {
+  uint t = gl_LocalInvocationID.x;
   uint i = gl_GlobalInvocationID.x;
-  if (i >= uCount) {
-    return;
+  bool live = i < uCount;
+
+  cell[t] = live ? cellIndex(cellOf(posA[i].xyz)) : 0xFFFFFFFFu;
+  barrier();
+
+  // segmented scan of ones gives the place in the run
+  pos[t] = 1u;
+  first[t] = (t == 0u || cell[t] != cell[t - 1u]) ? 1u : 0u;
+  barrier();
+
+  for (uint off = 1u; off < 256u; off <<= 1) {
+    uint n = pos[t];
+    uint f = first[t];
+    if (t >= off && f == 0u) {
+      n += pos[t - off];
+      f = first[t - off];
+    }
+    barrier();
+    pos[t] = n;
+    first[t] = f;
+    barrier();
   }
 
-  uint c = cellIndex(cellOf(posA[i].xyz));
-  boidCell[i] = c;
-  boidRank[i] = atomicAdd(cellCount[c], 1u);
+  uint n = pos[t];
+  uint head = t + 1u - n;
+  bool last = t == 255u || cell[t + 1u] != cell[t];
+  if (live && last) {
+    base[head] = atomicAdd(cellCount[cell[t]], n);
+  }
+  barrier();
+
+  if (live) {
+    boidRank[i] = base[head] + n - 1u;
+  }
 }

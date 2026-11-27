@@ -12,8 +12,9 @@ void main() {
     return;
   }
 
-  uint j = cellStart[boidCell[i]] + boidRank[i];
-  posB[j] = posA[i];
+  vec4 p = posA[i];
+  uint j = cellStart[cellIndex(cellOf(p.xyz))] + boidRank[i];
+  posB[j] = p;
   velB[j] = velA[i];
   geneB[j] = geneA[i];
 }
