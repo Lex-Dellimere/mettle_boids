@@ -1,14 +1,21 @@
 #version 430 core
-// Step 7, now and then: add up the genes and positions of 65,536 boids spread
-// through the sorted list, for the averages on the status line and the camera.
+
+// gene and position sums over 65536 boids
+
 layout(local_size_x = 256) in;
+
 #include "common.glsl"
+
 void main() {
   uint stride = max(1u, uCount / 65536u);
   uint i = gl_GlobalInvocationID.x * stride;
-  if (i >= uCount) { return; }
+  if (i >= uCount) {
+    return;
+  }
+
   vec4 g = unpackUnorm4x8(geneA[i]);
   vec4 p = posA[i];
+
   atomicAdd(stats[1], int(g.x * 1000.0));
   atomicAdd(stats[2], int(g.y * 1000.0));
   atomicAdd(stats[3], int(g.z * 1000.0));

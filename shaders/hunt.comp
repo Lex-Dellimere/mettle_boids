@@ -1,44 +1,55 @@
 #version 430 core
-// Step 5: the falcons, one thread each. A falcon picks a straggler, flies at it
-// faster than any boid and turns at a limited rate. When it gets there, or has
-// chased it for five seconds, it picks another. To pick, it looks at 24 boids
-// at random and takes the one with the fewest boids around it.
+
+// one thread per falcon, chasing a straggler for up to 5 s
+
 layout(local_size_x = 64) in;
+
 #include "common.glsl"
+
 uniform float uDt;
 uniform float uSpeed;
 uniform float uTurn;
 uniform uint uSeed;
 
+// fewest neighbours out of 24 random boids
 uint pickStraggler(uint f) {
   uint best = hash(uSeed * 97u + f * 7919u) % uCount;
   float fewest = 1e30;
+
   for (uint k = 0u; k < 24u; k++) {
     uint s = hash(uSeed * 131u + f * 7919u + k * 104729u + 1u) % uCount;
     float around = velA[s].w;
-    if (around < fewest) { fewest = around; best = s; }
+    if (around < fewest) {
+      fewest = around;
+      best = s;
+    }
   }
   return best;
 }
 
 void main() {
   uint f = gl_GlobalInvocationID.x;
-  if (f >= uFalcons) { return; }
+  if (f >= uFalcons) {
+    return;
+  }
+
   vec3 p = hunt[3u * f].xyz;
   vec3 v = hunt[3u * f + 1u].xyz;
   uint target = uint(hunt[3u * f + 2u].x) % uCount;
   float chased = hunt[3u * f + 2u].y + uDt;
-  // posA is sorted again every step, so the slot holds a boid near the last
-  // one rather than the same boid. The falcon chases whatever is there.
+
+  // slots get re-sorted, so this is whoever is there now
   vec3 to = posA[target].xyz - p;
   if (length(to) < uRadius || chased > 5.0) {
     target = pickStraggler(f);
     chased = 0.0;
     to = posA[target].xyz - p;
   }
+
   vec3 want = normalize(to + vec3(1e-4)) * uSpeed;
   v = normalize(mix(v, want, clamp(uTurn * uDt, 0.0, 1.0)) + vec3(1e-5)) * uSpeed;
   p += v * uDt;
+
   hunt[3u * f] = vec4(p, 1.0);
   hunt[3u * f + 1u] = vec4(v, 0.0);
   hunt[3u * f + 2u] = vec4(float(target), chased, 0.0, 0.0);

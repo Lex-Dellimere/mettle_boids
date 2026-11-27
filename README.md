@@ -6,7 +6,9 @@ Each bird carries five genes: how strongly it keeps its distance, matches its ne
 
 Every step, compute shaders put the birds into a grid, sort them by cell and add up the positions and velocities in each cell. A bird with few neighbours steers by each of them. A bird in a crowd steers by the 27 cell sums around it and a few cell-mates, so its cost stays the same however dense the flock gets.
 
-On an RTX 4070 laptop, 131,072 birds take about 0.3 ms a step, and 10,000,000 birds run at about 35 fps in a 1280x720 window.
+The birds draw straight from the simulation buffers with one instanced draw call, 64 birds to an instance. Each bird is 4 corners and 2 flat shaded triangles, and only the two wing tips work out light and fog.
+
+On an RTX 4070 laptop, 131,072 birds take about 0.3 ms a step. 10,000,000 birds take about 15 ms a step and 4.5 ms to draw, and run at about 48 fps in a 1280x720 window.
 
 ## Build and run
 

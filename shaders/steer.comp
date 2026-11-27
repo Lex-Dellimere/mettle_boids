@@ -1,120 +1,154 @@
 #version 430 core
-// Step 6: the boids rules. Separation (don't crowd), alignment (fly the same
-// way) and cohesion (stay together), each as strong as the boid's genes say,
-// plus a pull back toward the roost and fleeing the falcons. A boid a falcon
-// reaches is caught, and comes back as a copy of a random boid with its genes
-// changed a little: that is the whole of the evolution.
-//
-// A boid with few boids in the 27 cells around it looks at each of them. A boid
-// in a crowd uses the cell sums for alignment and cohesion, and the boids next
-// to it in the sorted list (its own cell) for separation, so its cost stays the
-// same however dense the flock gets.
+
+// boid rules weighted by genes, plus the roost and the falcons
+
 layout(local_size_x = 256) in;
+
 #include "common.glsl"
+
 uniform float uDt;
 uniform float uTime;
 uniform uint uSeed;
-uniform float uRoost;     // how far from the middle the flock may roam before it is pulled back
-uniform float uCatch;     // how close a falcon has to get to catch a boid
-uniform float uMutation;  // how far a child's genes may move from its parent's
+uniform float uRoost;
+uniform float uCatch;
+uniform float uMutation;
 
-const float EXACT_LIMIT = 64.0;   // up to this many boids around, look at each one
-const uint SEP_SAMPLE = 16u;      // cell-mates on each side used for separation in a crowd
+// past this many neighbours, use the cell sums
+const float EXACT_LIMIT = 64.0;
+
+// sorted neighbours each side used for separation in a crowd
+const uint SEP_SAMPLE = 16u;
+
+const uint MAX_FALCONS = 256u;
+shared vec3 falconPos[MAX_FALCONS];
 
 void reborn(uint i, vec3 where) {
   atomicAdd(stats[0], 1);
-  if ((hash(i ^ uSeed) & 7u) == 0u) {           // one catch in eight leaves feathers
+
+  // 1 in 8 leaves feathers
+  if ((hash(i ^ uSeed) & 7u) == 0u) {
     uint k = uint(atomicAdd(stats[10], 1)) % PUFFS;
     puff[k] = vec4(where, uTime);
   }
+
   uint parent = hash(i * 2654435761u + uSeed) % uCount;
   vec4 g = unpackUnorm4x8(geneB[parent]);
-  float s = posB[parent].w;
+  float speed = posB[parent].w;
+
   uint h = i * 7u + uSeed * 13u;
   g += (vec4(hashf(h), hashf(h + 1u), hashf(h + 2u), hashf(h + 3u)) - 0.5) * 2.0 * uMutation;
-  s += (hashf(h + 4u) - 0.5) * 2.0 * uMutation;
+  speed += (hashf(h + 4u) - 0.5) * 2.0 * uMutation;
   vec3 jitter = vec3(hashf(h + 5u), hashf(h + 6u), hashf(h + 7u)) - 0.5;
-  posA[i] = vec4(posB[parent].xyz + jitter * uRadius, clamp(s, 0.0, 1.0));
+
+  posA[i] = vec4(posB[parent].xyz + jitter * uRadius, clamp(speed, 0.0, 1.0));
   velA[i] = vec4(velB[parent].xyz, 0.0);
   geneA[i] = packUnorm4x8(clamp(g, 0.0, 1.0));
 }
 
 void main() {
   uint i = gl_GlobalInvocationID.x;
-  if (i >= uCount) { return; }
+
+  for (uint f = gl_LocalInvocationID.x; f < uFalcons; f += 256u) {
+    falconPos[f] = hunt[3u * f].xyz;
+  }
+  barrier();
+
+  if (i >= uCount) {
+    return;
+  }
+
   vec3 p = posB[i].xyz;
   vec3 v = velB[i].xyz;
+  float speed = posB[i].w;
   uint genes = geneB[i];
-  vec4 g = unpackUnorm4x8(genes);
-  float s = posB[i].w;
-  Traits t = traitsOf(g, s);
+  Traits t = traitsOf(unpackUnorm4x8(genes), speed);
 
-  // the nearest falcon: caught if it is close enough, fled if it is close
   vec3 flee = vec3(0.0);
   for (uint f = 0u; f < uFalcons; f++) {
-    vec3 fp = p - hunt[3u * f].xyz;
-    float fd = length(fp);
-    if (fd < uCatch) { reborn(i, p); return; }
-    if (fd < t.fear) { flee += fp / fd * (t.fear - fd); }
+    vec3 away = p - falconPos[f];
+    float d = length(away);
+    if (d < uCatch) {
+      reborn(i, p);
+      return;
+    }
+    if (d < t.fear) {
+      flee += away / d * (t.fear - d);
+    }
   }
 
   ivec3 c = cellOf(p);
-  float r2 = uRadius * uRadius;
-  float sepR2 = r2 * 0.25;
-  vec3 sumP = vec3(0.0);
-  vec3 sumV = vec3(0.0);
-  float around = 0.0;
   ivec3 lo = max(c - 1, ivec3(0));
   ivec3 hi = min(c + 1, ivec3(uGrid - 1));
-  for (int z = lo.z; z <= hi.z; z++)
-  for (int y = lo.y; y <= hi.y; y++)
-  for (int x = lo.x; x <= hi.x; x++) {
-    uint ci = cellIndex(ivec3(x, y, z));
-    sumP += vec3(cellPos[ci].xyz);
-    sumV += vec3(cellVel[ci].xyz);
-    around += float(cellCount[ci]);
-  }
-  sumP = sumP / SUM_SCALE - p;
-  sumV = sumV / SUM_SCALE - v;
-  around -= 1.0;
 
+  // birds in the 27 cells, minus this one
+  float around = -1.0;
+  for (int z = lo.z; z <= hi.z; z++) {
+    for (int y = lo.y; y <= hi.y; y++) {
+      for (int x = lo.x; x <= hi.x; x++) {
+        around += float(cellCount[cellIndex(ivec3(x, y, z))]);
+      }
+    }
+  }
+
+  float r2 = uRadius * uRadius;
+  float sepR2 = r2 * 0.25;
   vec3 sep = vec3(0.0);
   vec3 ali = vec3(0.0);
   vec3 coh = vec3(0.0);
   float n = 0.0;
+
   if (around <= EXACT_LIMIT) {
-    for (int z = lo.z; z <= hi.z; z++)
-    for (int y = lo.y; y <= hi.y; y++)
-    for (int x = lo.x; x <= hi.x; x++) {
-      uint ci = cellIndex(ivec3(x, y, z));
-      uint st = cellStart[ci];
-      uint e = st + cellCount[ci];
-      for (uint j = st; j < e; j++) {
-        if (j == i) { continue; }
-        vec3 d = p - posB[j].xyz;
-        float d2 = dot(d, d);
-        if (d2 < r2 && d2 > 1e-6) {
-          if (d2 < sepR2) { sep += d / d2; }
-          ali += velB[j].xyz;
-          coh += posB[j].xyz;
-          n += 1.0;
+    for (int z = lo.z; z <= hi.z; z++) {
+      for (int y = lo.y; y <= hi.y; y++) {
+        for (int x = lo.x; x <= hi.x; x++) {
+          uint ci = cellIndex(ivec3(x, y, z));
+          uint first = cellStart[ci];
+          uint last = first + cellCount[ci];
+
+          for (uint j = first; j < last; j++) {
+            if (j == i) {
+              continue;
+            }
+            vec3 d = p - posB[j].xyz;
+            float d2 = dot(d, d);
+            if (d2 < r2 && d2 > 1e-6) {
+              if (d2 < sepR2) {
+                sep += d / d2;
+              }
+              ali += velB[j].xyz;
+              coh += posB[j].xyz;
+              n += 1.0;
+            }
+          }
         }
       }
     }
   } else {
-    ali = sumV;
-    coh = sumP;
+    for (int z = lo.z; z <= hi.z; z++) {
+      for (int y = lo.y; y <= hi.y; y++) {
+        for (int x = lo.x; x <= hi.x; x++) {
+          uint ci = cellIndex(ivec3(x, y, z));
+          ali += vec3(cellVel[ci].xyz);
+          coh += vec3(cellPos[ci].xyz);
+        }
+      }
+    }
+    ali = ali / SUM_SCALE - v;
+    coh = coh / SUM_SCALE - p;
     n = around;
+
     uint ci = cellIndex(c);
-    uint st = cellStart[ci];
-    uint e = st + cellCount[ci];
-    uint a = max(st, i - min(i, SEP_SAMPLE));
-    uint b = min(e, i + SEP_SAMPLE + 1u);
-    for (uint j = a; j < b; j++) {
-      if (j == i) { continue; }
+    uint first = max(cellStart[ci], i - min(i, SEP_SAMPLE));
+    uint last = min(cellStart[ci] + cellCount[ci], i + SEP_SAMPLE + 1u);
+    for (uint j = first; j < last; j++) {
+      if (j == i) {
+        continue;
+      }
       vec3 d = p - posB[j].xyz;
       float d2 = dot(d, d);
-      if (d2 < sepR2 && d2 > 1e-6) { sep += d / d2; }
+      if (d2 < sepR2 && d2 > 1e-6) {
+        sep += d / d2;
+      }
     }
   }
 
@@ -124,19 +158,28 @@ void main() {
     acc += (ali / n - v) * t.ali;
     acc += (coh / n - p) * t.coh;
   }
-  // past the roost distance, turn back toward the middle; the flock roams
-  // further sideways than up and down, so it spreads out like a murmuration
+
+  // turn back past the roost, squashed so the flock spreads flat
   vec3 q = p * vec3(1.0, 2.6, 0.9);
   float out_by = length(q) - uRoost;
-  if (out_by > 0.0) { acc -= normalize(q) * out_by * 1.8; }
+  if (out_by > 0.0) {
+    acc -= normalize(q) * out_by * 1.8;
+  }
+
   acc += flee * 10.0;
-  float al = length(acc);
-  if (al > t.maxAcc) { acc *= t.maxAcc / al; }
+
+  float a = length(acc);
+  if (a > t.maxAcc) {
+    acc *= t.maxAcc / a;
+  }
+
   v += acc * uDt;
   float sp = length(v);
   v = v / max(sp, 1e-5) * clamp(sp, t.minSpeed, t.maxSpeed);
   p = clamp(p + v * uDt, vec3(-uBox * 0.98), vec3(uBox * 0.98));
-  posA[i] = vec4(p, s);
-  velA[i] = vec4(v, n);                              // w = boids around, which falcons use to find stragglers
+
+  // falcons read the neighbour count in w
+  posA[i] = vec4(p, speed);
+  velA[i] = vec4(v, n);
   geneA[i] = genes;
 }
