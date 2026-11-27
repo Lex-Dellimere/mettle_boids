@@ -31,6 +31,7 @@ mbuild run boids -- --headless out.ppm --steps 36000 --log 1800
 - `--log N` prints the catches and the average genes every N steps as CSV.
 - `--record DIR` also saves 240 frames into `DIR`.
 - `--seconds N` closes the window after N seconds.
+- `--zoom P` moves the camera in to P percent, 100 by default.
 
 On a laptop where the NVIDIA GPU sits behind the built in one, run it with PRIME offload.
 

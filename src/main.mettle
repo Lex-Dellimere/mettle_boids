@@ -64,6 +64,7 @@ var frames: int32 = 0;
 var fps_time: float64 = 0.0;
 var start_time: float64 = 0.0;
 var run_for: float64 = 0.0;
+var zoom: float32 = 1.0;
 
 var profile: bool = false;
 var pass_s: float64[7];
@@ -620,6 +621,8 @@ fn main(argc: int32, argv: cstring*) -> int32 {
       log_steps = parse_int(val);
     } else if (glint_internal_cstr_is(arg, "--seconds")) {
       run_for = (float64)parse_int(val);
+    } else if (glint_internal_cstr_is(arg, "--zoom")) {
+      zoom = (float32)parse_int(val) / 100.0;
     } else {
       a -= 1;
     }
@@ -684,7 +687,10 @@ fn main(argc: int32, argv: cstring*) -> int32 {
   make_buffers();
   make_mesh();
 
-  glint_preview_orbit(pv, glint_vec3(0.0, 0.0, 0.0), box * 2.0);
+  if (zoom < 0.1) {
+    zoom = 1.0;
+  }
+  glint_preview_orbit(pv, glint_vec3(0.0, 0.0, 0.0), box * 2.0 / zoom);
   pv->pitch = -0.28;
   pv->yaw = 1.3;
 
